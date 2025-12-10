@@ -12,15 +12,15 @@ import java.util.concurrent.ConcurrentHashMap;
 public class ChatServiceImpl extends UnicastRemoteObject implements ChatService {
 
     private final DatabaseManager db;
+
     private final Map<Integer, List<Message>> groupMessages;
+
 
     public ChatServiceImpl(DatabaseManager db) throws RemoteException {
         super();
         this.db = db;
         this.groupMessages = new ConcurrentHashMap<>();
     }
-
-    // ==================== AUTENTICACAO ====================
 
     @Override
     public User register(String username, String password) throws RemoteException {
@@ -47,10 +47,15 @@ public class ChatServiceImpl extends UnicastRemoteObject implements ChatService 
     @Override
     public Group createGroup(String groupName, int adminUserId) throws RemoteException {
         try {
+            // Cria grupo no banco e adiciona criador como ADMIN
             Group group = db.createGroup(groupName, adminUserId);
+
             if (group != null) {
+                // Inicializa lista de mensagens para o novo grupo
+                // ArrayList é usado pois mensagens são adicionadas em ordem
                 groupMessages.put(group.getId(), new ArrayList<>());
             }
+
             return group;
         } catch (SQLException e) {
             System.err.println("Erro ao criar grupo: " + e.getMessage());
@@ -68,6 +73,7 @@ public class ChatServiceImpl extends UnicastRemoteObject implements ChatService 
 
             Role role = db.getUserRoleInGroup(groupId, userId);
             if (role != Role.ADMIN) {
+                // Apenas ADMIN pode deletar o grupo
                 System.err.println("Usuario nao tem permissao para deletar o grupo");
                 return false;
             }
@@ -96,6 +102,9 @@ public class ChatServiceImpl extends UnicastRemoteObject implements ChatService 
     @Override
     public List<Group> listUserGroups(int userId) throws RemoteException {
         try {
+            // SELECT g.* FROM groups_chat g
+            // INNER JOIN group_members gm ON g.id = gm.group_id
+            // WHERE gm.user_id = userId
             return db.listUserGroups(userId);
         } catch (SQLException e) {
             System.err.println("Erro ao listar grupos do usuario: " + e.getMessage());
@@ -109,6 +118,7 @@ public class ChatServiceImpl extends UnicastRemoteObject implements ChatService 
     public boolean joinGroup(int groupId, int userId) throws RemoteException {
         try {
             if (db.isMemberOfGroup(groupId, userId)) {
+                // Já é membro - não precisa adicionar novamente
                 return false;
             }
             return db.addMemberToGroup(groupId, userId, Role.MEMBRO);
@@ -123,6 +133,8 @@ public class ChatServiceImpl extends UnicastRemoteObject implements ChatService 
         try {
             Role role = db.getUserRoleInGroup(groupId, userId);
             if (role == Role.ADMIN) {
+                // ADMIN não pode abandonar o grupo
+                // Deve deletar ou transferir administração
                 System.err.println("Admin nao pode sair do grupo. Delete o grupo ou transfira a administracao.");
                 return false;
             }
@@ -139,16 +151,19 @@ public class ChatServiceImpl extends UnicastRemoteObject implements ChatService 
             Role requestingRole = db.getUserRoleInGroup(groupId, requestingUserId);
             Role targetRole = db.getUserRoleInGroup(groupId, userIdToRemove);
 
+            // Se algum dos dois não for membro do grupo, operação inválida
             if (requestingRole == null || targetRole == null) {
                 return false;
             }
 
             if (targetRole == Role.ADMIN) {
+                // ADMIN nunca pode ser removido por ninguém
                 System.err.println("Nao e possivel remover o admin do grupo");
                 return false;
             }
 
             if (requestingRole == Role.ADMIN || requestingRole == Role.MODERADOR) {
+                // MODERADOR não pode remover outro MODERADOR
                 if (requestingRole == Role.MODERADOR && targetRole == Role.MODERADOR) {
                     System.err.println("Moderador nao pode remover outro moderador");
                     return false;
@@ -156,6 +171,7 @@ public class ChatServiceImpl extends UnicastRemoteObject implements ChatService 
                 return db.removeMemberFromGroup(groupId, userIdToRemove);
             }
 
+            // MEMBRO comum não pode remover ninguém
             return false;
         } catch (SQLException e) {
             System.err.println("Erro ao remover membro: " + e.getMessage());
@@ -208,6 +224,7 @@ public class ChatServiceImpl extends UnicastRemoteObject implements ChatService 
                 return db.updateMemberRole(groupId, userIdToDemote, Role.MEMBRO);
             }
 
+            // É MEMBRO ou ADMIN - não pode rebaixar
             return false;
         } catch (SQLException e) {
             System.err.println("Erro ao rebaixar membro: " + e.getMessage());
@@ -218,6 +235,9 @@ public class ChatServiceImpl extends UnicastRemoteObject implements ChatService 
     @Override
     public List<GroupMember> listGroupMembers(int groupId) throws RemoteException {
         try {
+            // SELECT gm.*, u.username FROM group_members gm
+            // INNER JOIN users u ON gm.user_id = u.id
+            // WHERE gm.group_id = ?
             return db.listGroupMembers(groupId);
         } catch (SQLException e) {
             System.err.println("Erro ao listar membros: " + e.getMessage());
@@ -228,6 +248,7 @@ public class ChatServiceImpl extends UnicastRemoteObject implements ChatService 
     @Override
     public Role getUserRoleInGroup(int groupId, int userId) throws RemoteException {
         try {
+            // SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
             return db.getUserRoleInGroup(groupId, userId);
         } catch (SQLException e) {
             System.err.println("Erro ao buscar role do usuario: " + e.getMessage());
@@ -264,13 +285,17 @@ public class ChatServiceImpl extends UnicastRemoteObject implements ChatService 
 
     @Override
     public List<Message> getMessages(int groupId) throws RemoteException {
+        // Busca lista de mensagens do grupo
         List<Message> messages = groupMessages.get(groupId);
         return messages != null ? new ArrayList<>(messages) : new ArrayList<>();
     }
 
     @Override
     public List<Message> getMessagesSince(int groupId, int lastMessageIndex) throws RemoteException {
+        // Busca lista de mensagens do grupo
         List<Message> messages = groupMessages.get(groupId);
+
+        // Se não existir lista ou índice já passou do fim, não há mensagens novas
         if (messages == null || lastMessageIndex >= messages.size()) {
             return new ArrayList<>();
         }
